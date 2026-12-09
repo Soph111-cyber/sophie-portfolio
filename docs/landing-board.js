@@ -20,18 +20,6 @@
   const DEFAULT_BOARD={items:FAST_START_ITEMS.map(x=>({...x}))};
   let selectedId=null;
 
-  function warmLandingImages(){
-    if(document.querySelector('link[data-landing-preconnect]')) return;
-    const pre=document.createElement('link');
-    pre.rel='preconnect';pre.href='https://ddpctbzxgiilncumkyje.supabase.co';pre.crossOrigin='anonymous';pre.dataset.landingPreconnect='1';
-    document.head.appendChild(pre);
-    FAST_START_ITEMS.forEach((it,i)=>{
-      const img=new Image();
-      img.decoding='async';
-      img.fetchPriority=i<5?'high':'auto';
-      img.src=it.url;
-    });
-  }
 
   function boardData(){
     if(!data.landingBoard || !Array.isArray(data.landingBoard.items)) data.landingBoard=JSON.parse(JSON.stringify(DEFAULT_BOARD));
@@ -55,7 +43,8 @@
   function renderLandingBoard(){
     const layer=ensurePublicLayer(); if(!layer) return;
     const items=boardData().items;
-    layer.innerHTML=items.map((it,i)=>`<figure class="landing-photo" style="left:${clamp(Number(it.x)||50,0,100)}%;top:${clamp(Number(it.y)||50,0,100)}%;width:${clamp(Number(it.w)||18,6,60)}%;transform:translate(-50%,-50%) rotate(${Number(it.rot)||0}deg);z-index:${Number(it.z)||1}"><img src="${safeUrl(it.url)}" alt="Personal photo" loading="eager" decoding="async" fetchpriority="${i<5?'high':'auto'}"></figure>`).join('');
+    const html=items.map((it,i)=>`<figure class="landing-photo" style="left:${clamp(Number(it.x)||50,0,100)}%;top:${clamp(Number(it.y)||50,0,100)}%;width:${clamp(Number(it.w)||18,6,60)}%;transform:translate(-50%,-50%) rotate(${Number(it.rot)||0}deg);z-index:${Number(it.z)||1}"><img src="${esc(portfolioImageUrl(it.url,Math.max(800,Math.min(1200,Math.ceil((Number(it.w)||18)*20)))))}" alt="Personal photo" loading="eager" decoding="async" fetchpriority="${i<3?'high':'auto'}"></figure>`).join('');
+    if(layer._portfolioMarkup!==html){layer.innerHTML=html;layer._portfolioMarkup=html;}
   }
 
   function injectEditor(){
@@ -174,7 +163,6 @@
   const oldOpenSettings=openSettings;
   openSettings=function(){oldOpenSettings();injectEditor();renderBoardEditor();};
 
-  warmLandingImages();
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{injectEditor();renderLandingBoard();});
   else {injectEditor();renderLandingBoard();}
 })();
