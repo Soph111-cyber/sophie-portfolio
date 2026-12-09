@@ -40,8 +40,6 @@
       img.style.setProperty('object-fit','contain','important');
       img.style.setProperty('object-position','center center','important');
       img.style.setProperty('aspect-ratio','auto','important');
-      img.loading='eager';
-      try{img.fetchPriority='high'}catch{}
     });
   }
 
