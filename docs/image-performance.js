@@ -1,135 +1,95 @@
-// Image performance layer: prioritize landing photos, intelligently prefetch room media,
-// and upload future images as smaller WebP files.
+// One image URL policy for the public portfolio. Preserve CMS original URLs.
 (function(){
   const STORAGE_ORIGIN='https://ddpctbzxgiilncumkyje.supabase.co';
-  // Keep the original URL in the CMS; request a display-sized image for visitors.
+  const OBJECT_PATH='/storage/v1/object/public/';
+  const RENDER_PATH='/storage/v1/render/image/public/';
   window.portfolioImageUrl=function(url,width=1000){
-    if(typeof url!=='string'||!url.startsWith(STORAGE_ORIGIN+'/storage/v1/object/public/'))return url;
-    return url.replace('/storage/v1/object/public/','/storage/v1/render/image/public/')+
-      (url.includes('?')?'&':'?')+'width='+width+'&quality=85';
+    if(typeof url!=='string'||!url)return url;
+    try{
+      const u=new URL(url);
+      if(u.origin!==STORAGE_ORIGIN||!u.pathname.startsWith(OBJECT_PATH))return url;
+      // A square bounding box with contain preserves the full original frame.
+      const size=Math.max(1,Math.min(1800,Math.round(Number(width)||1000)));
+      u.pathname=u.pathname.replace(OBJECT_PATH,RENDER_PATH);
+      u.searchParams.set('width',size);
+      u.searchParams.set('height',size);
+      u.searchParams.set('resize','contain');
+      u.searchParams.set('quality',size>=1200?'82':'76');
+      return u.href;
+    }catch{return url;}
   };
-  const warmed=new Set();
-  const warming=new Set();
 
-  // Start the storage connection as early as possible.
-  if(!document.querySelector('link[data-storage-preconnect]')){
-    const l=document.createElement('link');
-    l.rel='preconnect';l.href=STORAGE_ORIGIN;l.crossOrigin='anonymous';l.dataset.storagePreconnect='1';
-    document.head.appendChild(l);
-  }
-  if(!document.querySelector('link[data-storage-dns]')){
-    const l=document.createElement('link');
-    l.rel='dns-prefetch';l.href=STORAGE_ORIGIN;l.dataset.storageDns='1';
-    document.head.appendChild(l);
-  }
+  // If an individual derivative fails, retry its untouched source exactly once.
+  document.addEventListener('error',function(e){
+    const img=e.target;
+    if(!(img instanceof HTMLImageElement))return;
+    try{
+      const u=new URL(img.src);
+      if(u.origin!==STORAGE_ORIGIN||!u.pathname.startsWith(RENDER_PATH))return;
+      u.pathname=u.pathname.replace(RENDER_PATH,OBJECT_PATH);
+      ['width','height','resize','quality','format'].forEach(k=>u.searchParams.delete(k));
+      img.src=u.href;
+    }catch{}
+  },true);
 
-  function sectionUrls(section){
-    const urls=[];
-    if(section?.bg)urls.push(section.bg);
-    (section?.blocks||[]).forEach(b=>{
-      if(b.type==='image'&&b.url)urls.push(b.url);
-      if(b.type==='imageRow'){
-        (b.items||[]).forEach(it=>{const u=typeof it==='string'?it:it?.url;if(u)urls.push(u)});
-        (b.images||[]).forEach(u=>u&&urls.push(u));
-      }
-      if(b.type==='gallery'){
-        (b.items||[]).forEach(it=>{const u=typeof it==='string'?it:it?.url;if(u)urls.push(u)});
-        (b.images||[]).forEach(u=>u&&urls.push(u));
-      }
+  // Build images in an inert template: configure priorities BEFORE insertion,
+  // so the browser never starts every image eagerly by accident.
+  function roomTemplate(section){
+    const t=document.createElement('template');
+    t.innerHTML=(section.blocks||[]).map(blockHTML).join('');
+    const imgs=Array.from(t.content.querySelectorAll('img'));
+    imgs.forEach((img,i)=>{
+      const src=img.getAttribute('src');
+      if(src)img.setAttribute('src',portfolioImageUrl(src,1000));
+      img.setAttribute('decoding','async');
+      img.setAttribute('loading',i<3?'eager':'lazy');
+      img.setAttribute('fetchpriority',i===0?'high':'auto');
     });
-    return [...new Set(urls)];
+    return t;
   }
+  window.portfolioRoomHTML=function(section){return roomTemplate(section).innerHTML;};
 
-  function warmUrl(url,priority='auto'){
-    if(!url||warmed.has(url)||warming.has(url))return;
+  // Hover prefetch uses EXACTLY the same URLs as the eventual room renderer.
+  // At most two low-priority requests per intentional hover, never all rooms.
+  const warmed=new Set(),warming=new Set();
+  function warmUrl(url){
+    if(!url||warmed.has(url)||warming.has(url)||warming.size>=2)return;
     warming.add(url);
     const img=new Image();
     img.decoding='async';
-    try{img.fetchPriority=priority}catch{}
-    img.onload=img.onerror=()=>{warming.delete(url);warmed.add(url)};
-    img.src=portfolioImageUrl(url,800);
+    img.fetchPriority='low';
+    img.onload=()=>{warming.delete(url);warmed.add(url);};
+    img.onerror=()=>{warming.delete(url);};
+    img.src=url;
   }
-
-  function prefetchSection(section,all=false){
-    if(!section)return;
-    const urls=sectionUrls(section);
-    const limit=all?urls.length:Math.min(3,urls.length);
-    for(let i=0;i<limit;i++){
-      setTimeout(()=>warmUrl(urls[i],i<2?'high':'auto'),i*45);
-    }
+  function prefetchSection(section){
+    if(!section||document.hidden||navigator.connection?.saveData||/^(slow-2g|2g)$/.test(navigator.connection?.effectiveType||''))return;
+    Array.from(roomTemplate(section).content.querySelectorAll('img')).slice(0,2)
+      .forEach(img=>warmUrl(img.getAttribute('src')));
   }
-
-  function tuneImage(img){
-    if(!(img instanceof HTMLImageElement))return;
-    img.decoding='async';
-    if(img.closest('#landingPhotoBoard,.landing-photo-board')){
-      img.loading='eager';
-      const pics=[...document.querySelectorAll('#landingPhotoBoard img,.landing-photo-board img')];
-      const i=pics.indexOf(img);
-      img.fetchPriority=(i>=0&&i<4)?'high':'auto';
-    }else if(img.closest('#exploreContent')){
-      // The first row appears immediately; defer the rest until the visitor scrolls.
-      const pics=[...document.querySelectorAll('#exploreContent img')];
-      const i=pics.indexOf(img);
-      if(i>=0&&i<3){img.loading='eager';img.fetchPriority='high';}
-      else{img.loading='lazy';img.fetchPriority='auto';}
-    }else if(img.closest('.content-block,.gallery,.image-row-block')){
-      img.loading='lazy';img.fetchPriority='auto';
-    }
-  }
-
-  function tuneAll(root=document){
-    if(root instanceof HTMLImageElement)tuneImage(root);
-    root.querySelectorAll?.('img').forEach(tuneImage);
-  }
-
   function bindRoomPrefetch(){
-    const cards=[...document.querySelectorAll('#sectionGrid .room-card')];
+    const cards=Array.from(document.querySelectorAll('#sectionGrid .room-card'));
     const sections=(typeof data!=='undefined'&&Array.isArray(data.sections))?data.sections:[];
     cards.forEach((card,i)=>{
       if(card.dataset.prefetchBound)return;
       card.dataset.prefetchBound='1';
-      const warm=()=>prefetchSection(sections[i],false);
-      card.addEventListener('pointerenter',warm,{passive:true});
-      card.addEventListener('focus',warm,{passive:true});
-      card.addEventListener('touchstart',warm,{passive:true,once:true});
+      let timer;
+      card.addEventListener('pointerenter',e=>{
+        if(e.pointerType==='touch')return;
+        clearTimeout(timer);
+        timer=setTimeout(()=>prefetchSection(sections[i]),180);
+      },{passive:true});
+      card.addEventListener('pointerleave',()=>clearTimeout(timer),{passive:true});
+      card.addEventListener('focus',()=>{clearTimeout(timer);timer=setTimeout(()=>prefetchSection(sections[i]),250);});
+      card.addEventListener('blur',()=>clearTimeout(timer));
     });
   }
-
-  tuneAll();
-  new MutationObserver(muts=>muts.forEach(m=>m.addedNodes.forEach(n=>{
-    if(n.nodeType===1){tuneAll(n);if(n.id==='sectionGrid'||n.querySelector?.('#sectionGrid'))bindRoomPrefetch();}
-  }))).observe(document.documentElement,{childList:true,subtree:true});
-
-  // Patch hub rendering so every freshly rendered card gets prefetch listeners.
   if(typeof renderHub==='function'){
     const oldRenderHub=renderHub;
     renderHub=function(){oldRenderHub();bindRoomPrefetch();};
   }
-
-  // Warm a room immediately before entering it, then prioritize its first screenful.
-  if(typeof openSection==='function'){
-    const oldOpenSection=openSection;
-    openSection=function(id){
-      const section=(typeof data!=='undefined'&&Array.isArray(data.sections))?data.sections.find(s=>s.id===id):null;
-      // Only warm the first row, not every photograph in a long room.
-      prefetchSection(section,false);
-      oldOpenSection(id);
-      requestAnimationFrame(()=>tuneAll(document.getElementById('exploreContent')||document));
-    };
-  }
-
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bindRoomPrefetch);
   else bindRoomPrefetch();
-
-  // This wraps the base renderer; later media layout scripts wrap it again.
-  if(typeof blockHTML==='function'){
-    const baseBlockHTML=blockHTML;
-    blockHTML=function(block){
-      return baseBlockHTML(block).replace(/<img src="([^"]+)"/g,(_,url)=>
-        `<img loading="lazy" decoding="async" src="${portfolioImageUrl(url,1000)}"`);
-    };
-  }
 
   // Override future CMS uploads with smaller WebP assets.
   window.compressFile=async function(file,max=1400,q=.74){
