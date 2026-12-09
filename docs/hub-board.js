@@ -25,7 +25,9 @@
 
   function renderHubBoard(){
     const layer=ensurePublicLayer(); if(!layer) return;
-    layer.innerHTML=boardData().items.map(it=>`<figure class="hub-photo" style="left:${clamp(Number(it.x)||50,0,100)}%;top:${clamp(Number(it.y)||50,0,100)}%;width:${clamp(Number(it.w)||16,6,55)}%;transform:translate(-50%,-50%) rotate(${Number(it.rot)||0}deg);z-index:${Number(it.z)||1}"><img src="${safeUrl(it.url)}" alt="Personal photo"></figure>`).join('');
+    if(!$('hub').classList.contains('active'))return;
+    const html=boardData().items.map((it,i)=>`<figure class="hub-photo" style="left:${clamp(Number(it.x)||50,0,100)}%;top:${clamp(Number(it.y)||50,0,100)}%;width:${clamp(Number(it.w)||16,6,55)}%;transform:translate(-50%,-50%) rotate(${Number(it.rot)||0}deg);z-index:${Number(it.z)||1}"><img src="${esc(portfolioImageUrl(it.url,Math.max(800,Math.min(1200,Math.ceil((Number(it.w)||16)*20)))))}" alt="Personal photo" loading="eager" decoding="async" fetchpriority="${i<2?'high':'auto'}"></figure>`).join('');
+    if(layer._portfolioMarkup!==html){layer.innerHTML=html;layer._portfolioMarkup=html;}
   }
 
   function injectEditor(){
@@ -137,6 +139,8 @@
     document.querySelectorAll('[data-hub-board-action]').forEach(b=>b.disabled=!it);
   }
 
+  const oldShow=show;
+  show=function(id){oldShow(id);if(id==='hub')renderHubBoard();};
   const oldRenderAll=renderAll;
   renderAll=function(){oldRenderAll();renderHubBoard();};
   const oldOpenSettings=openSettings;
